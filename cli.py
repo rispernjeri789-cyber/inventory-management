@@ -1,166 +1,124 @@
+#!/usr/bin/env python3
+import sys
 import requests
 
 BASE_URL = "http://127.0.0.1:5000"
 
+def show_menu():
+    print("\n" + "="*50)
+    print("      INVENTORY MANAGEMENT SYSTEM PORTAL")
+    print("="*50)
+    print("1. View Full Stock Inventory")
+    print("2. Search Specific Item ID")
+    print("3. Register New Manual Stock Entry")
+    print("4. Modify Stock Quantity or Unit Valuation Price")
+    print("5. Purge Inventory Record (Delete)")
+    print("6. Query & Import via OpenFoodFacts Barcode")
+    print("7. Terminate Interface")
+    print("="*50)
 
-# -----------------------------
-# SAFE REQUEST WRAPPER
-# -----------------------------
-def safe_request(method, endpoint, **kwargs):
-    try:
-        url = f"{BASE_URL}{endpoint}"
-        res = requests.request(method, url, timeout=5, **kwargs)
-        return res.json(), res.status_code
-    except requests.exceptions.ConnectionError:
-        return {"error": "API server not running"}, 500
-    except requests.exceptions.Timeout:
-        return {"error": "Request timed out"}, 500
-    except Exception as e:
-        return {"error": str(e)}, 500
-
-
-
-# FORMAT OUTPUT
-
-def print_items(items):
-    if isinstance(items, list):
-        for item in items:
-            print(f"""
-ID: {item.get('id')}
-Barcode: {item.get('barcode')}
-Name: {item.get('product_name')}
-Brand: {item.get('brand')}
-Price: {item.get('price')}
-Stock: {item.get('stock')}
-----------------------------
-""")
+def view_all():
+    res = requests.get(f"{BASE_URL}/inventory")
+    if res.status_code == 200:
+        items = res.json()
+        print(f"\n{'ID':<5} | {'Product Name':<25} | {'Brand':<15} | {'Stock':<6} | {'Price':<8}")
+        print("-" * 70)
+        for i in items:
+            print(f"{i['id']:<5} | {i['product_name'][:25]:<25} | {i['brands'][:15]:<15} | {i['quantity']:<6} | ${i['price']:<8.2f}")
     else:
-        print(items)
+        print("Failed to retrieve inventory records.")
 
+def view_one():
+    item_id = input("Enter Item Target Database ID: ")
+    res = requests.get(f"{BASE_URL}/inventory/{item_id}")
+    if res.status_code == 200:
+        i = res.json()
+        print(f"\n[ID {i['id']}] {i['product_name']} - Brand: {i['brands']}")
+        print(f"Ingredients: {i['ingredients_text']}")
+        print(f"Current Available Stock Count: {i['quantity']} items")
+        print(f"Individual Base Valuation: ${i['price']:.2f}")
+    else:
+        print(f"Error: {res.json().get('error', 'Item could not be extracted')}")
 
-
-# VIEW INVENTORY
-
-def view_inventory():
-    data, status = safe_request("GET", "/inventory")
-    print_items(data)
-
-
-
-# ADD ITEM
-
-def add_item():
-    try:
-        data = {
-            "barcode": input("Barcode: "),
-            "product_name": input("Product Name: "),
-            "brand": input("Brand: "),
-            "price": float(input("Price: ")),
-            "stock": int(input("Stock: ")),
-            "ingredients": input("Ingredients: ")
-        }
-    except ValueError:
-        print({"error": "Invalid numeric input"})
+def add_manual():
+    print("\n--- Manual Record Profiling Input ---")
+    name = input("Product Label Name (Required): ")
+    if not name:
+        print("Operation Aborted: Label cannot be null.")
         return
+    brand = input("Manufacturer Brand Label Name: ") or "Unknown"
+    ing = input("Ingredients Description Text Block: ") or "N/A"
+    qty = int(input("Starting Warehouse Unit Count: ") or 0)
+    price = float(input("Target Sales Unit Evaluation Price: ") or 0.0)
+    
+    payload = {"product_name": name, "brands": brand, "ingredients_text": ing, "quantity": qty, "price": price}
+    res = requests.post(f"{BASE_URL}/inventory", json=payload)
+    if res.status_code == 201:
+        print(f"Success! Item allocated database index: {res.json()['id']}")
+    else:
+        print("Failed to push inventory modification record.")
 
-    res, status = safe_request("POST", "/inventory", json=data)
-    print(res)
+def patch_record():
+    item_id = input("Enter target item database reference ID to modify: ")
+    print("Leave field empty to retain existing state settings.")
+    qty = input("New Target Stock Quantity Count: ")
+    price = input("Updated Unit Market Valuation Price: ")
+    
+    payload = {}
+    if qty: payload["quantity"] = int(qty)
+    if price: payload["price"] = float(price)
+    
+    res = requests.patch(f"{BASE_URL}/inventory/{item_id}", json=payload)
+    if res.status_code == 200:
+        print("Database record state updated successfully.")
+    else:
+        print(f"Error executing update operation: {res.json().get('error')}")
 
+def delete_record():
+    item_id = input("Enter index profile ID targeted for permanent destruction: ")
+    res = requests.delete(f"{BASE_URL}/inventory/{item_id}")
+    if res.status_code == 200:
+        print("Record cleared from persistent infrastructure layers.")
+    else:
+        print(f"Error: {res.json().get('error')}")
 
+def import_external():
+    barcode = input("Scan or Input Target Product Barcode Number: ")
+    if not barcode: return
+    
+    print("Contacting external network API registry points...")
+    res = requests.get(f"{BASE_URL}/api/external/fetch?barcode={barcode}")
+    if res.status_code == 200:
+        ext_data = res.json()
+        print(f"\nLocated: {ext_data['product_name']} [{ext_data['brands']}]")
+        confirm = input("Import this asset configuration directly into inventory tracking array? (y/n): ")
+        if confirm.lower() == 'y':
+            qty = int(input("Assign initial stock count size: ") or 0)
+            price = float(input("Assign standard floor valuation sales price: ") or 0.0)
+            ext_data["quantity"] = qty
+            ext_data["price"] = price
+            
+            save_res = requests.post(f"{BASE_URL}/inventory", json=ext_data)
+            if save_res.status_code == 201:
+                print(f"Asset successfully tracking inside database layout under ID: {save_res.json()['id']}")
+    else:
+        print("Resource not found in external lookup databases.")
 
-# UPDATE ITEM
-
-def update_item():
-    item_id = input("Enter ID: ")
-
-    data = {}
-
-    print("Leave blank to skip fields")
-
-    price = input("New Price: ")
-    stock = input("New Stock: ")
-
-    if price:
-        try:
-            data["price"] = float(price)
-        except ValueError:
-            print({"error": "Invalid price"})
-            return
-
-    if stock:
-        try:
-            data["stock"] = int(stock)
-        except ValueError:
-            print({"error": "Invalid stock"})
-            return
-
-    res, status = safe_request("PATCH", f"/inventory/{item_id}", json=data)
-    print(res)
-
-
-
-# DELETE ITEM
-
-def delete_item():
-    item_id = input("Enter ID: ")
-    res, status = safe_request("DELETE", f"/inventory/{item_id}")
-    print(res)
-
-
-
-# FETCH OPENFOODS PRODUCT
-
-def fetch_product():
-    barcode = input("Enter barcode: ")
-    res, status = safe_request("GET", f"/inventory/fetch/{barcode}")
-    print(res)
-
-
-
-# IMPORT OPENFOODS PRODUCT
-
-def import_product():
-    barcode = input("Enter barcode: ")
-    res, status = safe_request("GET", f"/inventory/import/{barcode}")
-    print(res)
-
-
-
-# MENU
-
-def menu():
+def main():
     while True:
-        print("\n===== INVENTORY ADMIN CLI =====")
-        print("1. View Inventory")
-        print("2. Add Item")
-        print("3. Update Item")
-        print("4. Delete Item")
-        print("5. Fetch Product (OpenFoodFacts)")
-        print("6. Import Product (OpenFoodFacts)")
-        print("0. Exit")
-
-        choice = input("Choose option: ")
-
-        actions = {
-            "1": view_inventory,
-            "2": add_item,
-            "3": update_item,
-            "4": delete_item,
-            "5": fetch_product,
-            "6": import_product
-        }
-
-        if choice == "0":
-            print("Exiting CLI...")
-            break
-
-        action = actions.get(choice)
-
-        if action:
-            action()
+        show_menu()
+        choice = input("Enter operating instruction code (1-7): ")
+        if choice == '1': view_all()
+        elif choice == '2': view_one()
+        elif choice == '3': add_manual()
+        elif choice == '4': patch_record()
+        elif choice == '5': delete_record()
+        elif choice == '6': import_external()
+        elif choice == '7':
+            print("Shutting down administrative operations portal link...")
+            sys.exit(0)
         else:
-            print("Invalid option")
-
+            print("Invalid code matrix parameter path chosen.")
 
 if __name__ == "__main__":
-    menu()
+    main()
